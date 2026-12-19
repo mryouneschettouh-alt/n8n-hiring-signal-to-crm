@@ -1,0 +1,857 @@
+{
+  "name": "Hiring signal to scored lead in Twenty CRM, with AI rep brief and first line",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b15edd7d-63bc-44e5-962d-9abc6eb6452e",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// SAMPLE DATA. Fictional companies on reserved .example domains.\n// In a client build this node is replaced by a job-board / Apollo \"hiring\" search that runs every morning.\nconst daysAgo = (n) => $now.minus({ days: n }).toFormat('yyyy-MM-dd');\nconst posts = [\n  { company: 'Ledgerlane', domain: 'ledgerlane.example', job_title: 'Founding SDR (first sales hire)', location: 'Amsterdam, NL', posted: daysAgo(3), source: 'Company careers page',\n    snippet: 'You will be our first sales hire, working directly with the founders to build outbound from scratch.' },\n  { company: 'Crewlytics', domain: 'crewlytics.example', job_title: 'Revenue Operations Manager', location: 'Austin, US', posted: daysAgo(16), source: 'Job board',\n    snippet: 'Own our HubSpot instance, lead routing and pipeline reporting as we scale the sales team.' },\n  { company: 'Parcelwise', domain: 'parcelwise.example', job_title: 'Head of Sales', location: 'Toronto, CA', posted: daysAgo(19), source: 'Job board',\n    snippet: 'Build and lead a team of 4 AEs and SDRs; own the number for North America.' },\n  { company: 'Brightpath Growth', domain: 'brightpath-growth.example', job_title: 'Business Development Representative', location: 'London, UK', posted: daysAgo(12), source: 'Company careers page',\n    snippet: 'Book discovery calls for our paid media and lead gen services.' },\n  { company: 'Tallyhive', domain: 'tallyhive.example', job_title: 'SDR, MENA', location: 'Dubai, AE', posted: daysAgo(2), source: 'Job board',\n    snippet: 'Prospect into finance teams across the region.' },\n  { company: 'Brightloop', domain: 'brightloop.example', job_title: 'SDR', location: 'Lisbon, PT', posted: daysAgo(4), source: 'Job board',\n    snippet: 'Join our growing outbound team.' },\n  { company: 'Fernhill Analytics', domain: 'fernhill.example', job_title: 'Head of Revenue Operations', location: 'Dublin, IE', posted: daysAgo(8), source: 'Job board',\n    snippet: 'Build our GTM systems from the ground up.' },\n  { company: 'Quillstack', domain: 'quillstack.example', job_title: 'Senior Backend Engineer', location: 'Berlin, DE', posted: daysAgo(5), source: 'Job board',\n    snippet: 'Scale our API platform (Go, Postgres).' },\n  { company: 'Mosaic Home Goods', domain: 'mosaic-home.example', job_title: 'Retail Sales Associate', location: 'Chicago, US', posted: daysAgo(1), source: 'Job board',\n    snippet: 'Help customers in our flagship store.' }\n];\nreturn posts.map(p => ({ json: p }));\n"
+      },
+      "id": "bad6b275-08c2-43c5-81c4-dc81dc201863",
+      "name": "Sample Signal Feed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Classify each job post. Only sales-capacity roles count as a buying signal for outbound/RevOps.\nconst t = ($json.job_title + ' ' + $json.snippet).toLowerCase();\nlet signal_type = null, signal_label = '';\nif (/(founding|first)\\s+(sdr|bdr|sales)/.test(t) || /first sales hire/.test(t)) { signal_type = 'first_sdr'; signal_label = 'Hiring first SDR'; }\nelse if (/revenue operations|revops|sales operations/.test(t)) { signal_type = 'revops'; signal_label = 'Hiring RevOps'; }\nelse if (/head of sales|vp sales|vp of sales|sales director/.test(t)) { signal_type = 'sales_leader'; signal_label = 'Hiring sales leader'; }\nelse if (/\\b(sdr|bdr)\\b|sales development|business development rep/.test(t)) { signal_type = 'sdr'; signal_label = 'Hiring SDR/BDR'; }\nconst age_days = Math.round($now.diff(DateTime.fromISO($json.posted), 'days').days);\nreturn { json: { ...$json, is_signal: !!signal_type, signal_type, signal_label, age_days } };\n"
+      },
+      "id": "5ef2edcc-1b4b-4df8-88d1-ffcd901b8450",
+      "name": "Detect Buying Signal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_signal }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f5435a3c-ca0b-4888-98ad-9cf3fcf29f6e",
+      "name": "Keep Buying Signals",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// SAMPLE ENRICHMENT. In a client build this is an Apollo (or Clearbit / website) lookup by domain,\n// plus funding and leadership-change feeds for signal stacking.\nconst DB = {\n  'ledgerlane.example':       { industry: 'B2B SaaS', product: 'accounts payable automation', employees: 34, country: 'Netherlands', region: 'EU', city: 'Amsterdam', funding: 'Series A ($8M)', crm: 'None (spreadsheets)', sdr_team: 0,\n    extra_signals: [{ type: 'funding', label: 'Raised Series A ($8M) 2 months ago', age_days: 60 }],\n    people: [{ first: 'Maya', last: 'Jansen', title: 'Co-founder & CEO', role: 'founder' }, { first: 'Joost', last: 'de Vries', title: 'Co-founder & CTO', role: 'founder_tech' }] },\n  'crewlytics.example':       { industry: 'B2B SaaS', product: 'workforce analytics', employees: 62, country: 'United States', region: 'NA', city: 'Austin', funding: 'Seed+ ($4M)', crm: 'HubSpot', sdr_team: 2,\n    extra_signals: [{ type: 'new_leader', label: 'New VP Sales (Daniel Ortiz) started 5 weeks ago', age_days: 35 }],\n    people: [{ first: 'Daniel', last: 'Ortiz', title: 'VP Sales', role: 'sales_leader', joined_days: 35 }, { first: 'Hannah', last: 'Price', title: 'CEO', role: 'founder' }] },\n  'parcelwise.example':       { industry: 'B2B SaaS', product: 'shipping software for SMBs', employees: 120, country: 'Canada', region: 'NA', city: 'Toronto', funding: 'Series B ($22M)', crm: 'Salesforce', sdr_team: 1,\n    extra_signals: [],\n    people: [{ first: 'Marc', last: 'Dubois', title: 'VP Sales', role: 'sales_leader' }, { first: 'Priya', last: 'Raman', title: 'COO', role: 'exec' }] },\n  'brightpath-growth.example':{ industry: 'Marketing agency', product: 'paid media and lead gen', employees: 8, country: 'United Kingdom', region: 'EU', city: 'London', funding: 'Bootstrapped', crm: 'HubSpot', sdr_team: 0,\n    extra_signals: [],\n    people: [{ first: 'Tom', last: 'Hales', title: 'Founder', role: 'founder' }] },\n  'tallyhive.example':        { industry: 'B2B SaaS', product: 'spend management', employees: 45, country: 'United Arab Emirates', region: 'MENA', city: 'Dubai', funding: 'Seed ($3M)', crm: 'Pipedrive', sdr_team: 1,\n    extra_signals: [{ type: 'funding', label: 'Raised Seed ($3M) 5 months ago', age_days: 150 }],\n    people: [{ first: 'Omar', last: 'Haddad', title: 'Head of Growth', role: 'sales_leader' }] }\n};\nconst e = DB[$json.domain] || { extra_signals: [], people: [] };\nreturn { json: { ...$json, ...e, enriched: !!DB[$json.domain] } };\n"
+      },
+      "id": "9dd4eeda-d681-46b2-bef0-3895733b9410",
+      "name": "Enrich Company (sample data)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Transparent 0-100 score: 50 points ICP fit + 50 points buying intent. Rules are editable per client.\n// Signal stacking: every extra recent signal adds points, and 2+ signals earn a stacking bonus.\nconst j = $json, why = [];\nlet fit = 0, intent = 0, excluded = '';\n// Fit\nif (j.employees >= 10 && j.employees <= 100) { fit += 20; why.push('+20 size ' + j.employees + ' (10-100)'); }\nelse if (j.employees >= 5 && j.employees <= 200) { fit += 10; why.push('+10 size ' + j.employees + ' (edge of range)'); }\nif (j.industry === 'B2B SaaS' || j.industry === 'Marketing agency') { fit += 15; why.push('+15 ' + j.industry); }\nif (j.region === 'EU' || j.region === 'NA') { fit += 10; why.push('+10 region ' + j.region); }\nif (/hubspot|salesforce|pipedrive/i.test(j.crm || '')) { fit += 5; why.push('+5 has CRM (' + j.crm + ')'); }\nif (j.country === 'United Arab Emirates') excluded = 'Excluded region (UAE)';\nif (!j.contact_found) excluded = excluded || 'No verified contact';\n// Intent\nconst sig = { first_sdr: 25, sdr: 20, revops: 20, sales_leader: 18 }[j.signal_type] || 0;\nintent += sig; why.push('+' + sig + ' ' + j.signal_label);\nconst fresh = j.age_days <= 7 ? 15 : j.age_days <= 14 ? 10 : j.age_days <= 30 ? 5 : 0;\nintent += fresh; why.push('+' + fresh + ' posted ' + j.age_days + 'd ago');\nconst recent = (j.extra_signals || []).filter(s => s.age_days <= 180);\nfor (const s of recent) { intent += 10; why.push('+10 ' + s.label); }\nconst stack_count = 1 + recent.length;\nif (stack_count >= 2) { intent += 5; why.push('+5 stacked signals (' + stack_count + ')'); }\nif (intent > 50) { why.push('(intent capped at 50)'); intent = 50; }\nconst signals_all = [j.signal_label + ' (' + j.job_title + ', ' + j.age_days + 'd ago)'].concat(recent.map(s => s.label));\nconst score = excluded ? 0 : fit + intent;\nconst tier = excluded ? 'C' : score >= 75 ? 'A' : score >= 55 ? 'B' : 'C';\nconst route = tier === 'A' ? 'CRM + opportunity + alerts' : tier === 'B' ? 'CRM, nurture' : 'Not routed';\nreturn { json: { ...j, fit_score: fit, intent_score: intent, score, tier, route, excluded_reason: excluded, score_breakdown: why, stack_count, signals_all } };\n"
+      },
+      "id": "7ce5f4cb-276c-471e-a8bf-8b70657ade20",
+      "name": "Score Fit + Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.tier }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "C"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d10bd48b-2ad1-4595-897a-02284507f9be",
+      "name": "Route to CRM? (Tier A/B)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1280,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Draft first line from the signal facts only (nothing invented). Swap for an LLM step if wanted;\n// the rules version never hallucinates a fact about the prospect.\nconst j = $json;\nconst city = j.city ? ' in ' + j.city : '';\nconst funded = (j.extra_signals || []).find(x => x.type === 'funding' && x.age_days <= 180);\nlet line = '';\nif (j.signal_type === 'first_sdr') {\n  line = 'Saw ' + j.company + ' is hiring its first SDR' + city + (funded ? ', a couple of months after the ' + j.funding.split(' (')[0] : '') + '. Founding reps usually spend month one building lists by hand, which is the part I automate.';\n} else if (j.signal_type === 'revops') {\n  const newLeader = (j.extra_signals || []).some(x => x.type === 'new_leader') && j.contact_joined_days !== null && j.contact_joined_days <= 90;\n  line = 'Saw the ' + j.job_title + ' opening at ' + j.company + (newLeader ? ', five weeks into your time as VP Sales' : '') + '. If ' + (j.crm && !/none/i.test(j.crm) ? j.crm : 'the CRM') + ' is about to get its first real owner, routing and enrichment is usually where their first month goes.';\n} else if (j.signal_type === 'sales_leader') {\n  line = 'Noticed ' + j.company + ' is hiring a ' + j.job_title + '. New sales leaders get asked for pipeline in their first 30 days, usually before the team is even hired.';\n} else {\n  line = 'Saw ' + j.company + ' is adding a ' + j.job_title + '. A new rep is only as good as the list of in-market accounts waiting on day one.';\n}\nconst crm_name = j.company + ' (Demo)';\nconst note_md = '**Buying signal:** ' + j.signal_label + ' (' + j.job_title + ', ' + j.location + ')\\n' +\n  '**Source:** ' + j.source + ', posted ' + j.posted + ' (' + j.age_days + ' days ago)\\n' +\n  '> ' + j.snippet + '\\n\\n' +\n  '**Signals stacked (' + j.stack_count + '):** ' + j.signals_all.join(' + ') + '\\n' +\n  '**Contact:** ' + j.contact_first + ' ' + j.contact_last + ', ' + j.contact_title + ' · ' + j.contact_email + ' · ' + (j.email_status === 'valid' ? 'email verified' : 'catch-all domain, send carefully') + (j.verification_log.length > 1 ? ' (checked: ' + j.verification_log.join('; ') + ')' : '') + '\\n\\n' +\n  '**Score:** ' + j.score + '/100 (' + (j.score_source === 'ai' ? 'AI' : 'rules') + ') · **Tier ' + j.tier + '** · ' + j.route + '\\n' +\n  '**For the rep:** ' + j.rep_summary + '\\n' +\n  (j.ai_reasoning ? '**Why this score:** ' + j.ai_reasoning + '\\n' : '') + '\\n' +\n  '**Rules baseline:** ' + j.rules_score + '/100 (fit ' + j.fit_score + ' + intent ' + j.intent_score + ')\\n' +\n  j.score_breakdown.map(s => '- ' + s).join('\\n') + '\\n\\n' +\n  '**Enrichment:** ' + j.industry + ', ' + j.product + ', ' + j.employees + ' employees, ' + j.city + ', ' + j.country + '. Funding: ' + j.funding + '. CRM: ' + j.crm + '.\\n\\n' +\n  '**Draft first line (review before sending):**\\n> ' + line + '\\n\\n' +\n  '_Demo record created by the Northbound Flows signal workflow from sample data._';\nreturn { json: { ...j, first_line: line, crm_name, note_md } };"
+      },
+      "id": "7fda0a7f-bf3e-400b-8d53-d364256e8f91",
+      "name": "Write First Line",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1504,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/batch/companies?upsert=true",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify([{ name: $json.crm_name, domainName: { primaryLinkUrl: 'https://' + $json.domain }, address: { addressCity: $json.city, addressCountry: $json.country } }]) }}",
+        "options": {}
+      },
+      "id": "e54cf1b2-1ad6-4f86-b8fa-57e029a2d47e",
+      "name": "Twenty: Upsert Company",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2272,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/batch/people?upsert=true",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify([{ name: { firstName: $('Write First Line').item.json.contact_first, lastName: $('Write First Line').item.json.contact_last }, emails: { primaryEmail: $('Write First Line').item.json.contact_email }, jobTitle: $('Write First Line').item.json.contact_title, companyId: $json.data.createCompanies[0].id }]) }}",
+        "options": {}
+      },
+      "id": "fd94cadd-20cc-4478-a24c-73cc4b97b163",
+      "name": "Twenty: Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2496,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/notes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: 'Signal: ' + $('Write First Line').item.json.signal_label + ' · score ' + $('Write First Line').item.json.score + ' (Tier ' + $('Write First Line').item.json.tier + ')', bodyV2: { markdown: $('Write First Line').item.json.note_md } }) }}",
+        "options": {}
+      },
+      "id": "5fb00039-1f04-4ac2-90a6-927048018d3f",
+      "name": "Twenty: Add Signal Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/noteTargets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ noteId: $json.data.createNote.id, targetCompanyId: $('Twenty: Upsert Company').item.json.data.createCompanies[0].id }) }}",
+        "options": {}
+      },
+      "id": "af94528e-76b9-47da-ab55-b24d4736d41e",
+      "name": "Twenty: Link Note to Company",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2944,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/noteTargets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ noteId: $('Twenty: Add Signal Note').item.json.data.createNote.id, targetPersonId: $('Twenty: Upsert Contact').item.json.data.createPeople[0].id }) }}",
+        "options": {}
+      },
+      "id": "73788232-3c16-4ad6-aa62-ab717acb2ef9",
+      "name": "Twenty: Link Note to Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3168,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://your-twenty-instance.com/rest/opportunities",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filter",
+              "value": "={{ 'companyId[eq]:' + $('Twenty: Upsert Company').item.json.data.createCompanies[0].id }}"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f5ecfebc-b08f-4fb5-b97f-0cb6a69a3e1f",
+      "name": "Twenty: Find Open Opportunity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Write First Line').item.json.tier === 'A' && ($json.data?.opportunities ?? []).length === 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f1382759-2c59-4107-8735-4f94554ec072",
+      "name": "Tier A and no open deal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3280,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-twenty-instance.com/rest/opportunities",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('Write First Line').item.json.company + ' – ' + $('Write First Line').item.json.signal_label, stage: 'NEW', amount: { amountMicros: 2500000000, currencyCode: 'USD' }, companyId: $('Twenty: Upsert Company').item.json.data.createCompanies[0].id, pointOfContactId: $('Twenty: Upsert Contact').item.json.data.createPeople[0].id }) }}",
+        "options": {}
+      },
+      "id": "84be1a3d-66c3-4a77-952e-68d1a287c78b",
+      "name": "Twenty: Create Opportunity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3536,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ '🔥 <b>Hot signal: ' + $('Write First Line').item.json.company + '</b> (demo)\\n' + $('Write First Line').item.json.signal_label + ' · score ' + $('Write First Line').item.json.score + '/100\\n\\n<b>For the rep:</b> ' + $('Write First Line').item.json.rep_summary.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '\\n\\n<b>Draft first line:</b>\\n' + $('Write First Line').item.json.first_line + '\\n\\n<a href=\"https://your-twenty-instance.com/object/company/' + $('Twenty: Upsert Company').item.json.data.createCompanies[0].id + '\">Open in CRM</a>' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d87aefee-69f9-4066-9f88-7ad51a70a8cd",
+      "name": "Telegram: Hot Account Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4240,
+        128
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "8195127c-0f9c-46fd-aa6e-3590d7f7e2ab",
+      "name": "Not Routed (Tier C / excluded)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1504,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const all = $('Sample Signal Feed').all().length;\nconst signals = $('Keep Buying Signals').all().length;\nconst dupes = $('Skip Known Accounts').all().map(i => i.json).filter(j => !j.is_new);\nconst verified = $('Find + Verify Decision-Maker').all().map(i => i.json);\nconst bounced = verified.filter(j => j.verification_log.some(l => /invalid/.test(l)));\nconst scored = $('Apply AI Score').all().map(i => i.json);\nconst pad = (s, n) => (String(s) + ' '.repeat(n)).slice(0, n);\nconst rows = scored.sort((a, b) => b.score - a.score).map(s => pad(s.company, 20) + pad(s.signal_label + (s.stack_count > 1 ? ' +' + (s.stack_count - 1) : ''), 24) + pad(s.score + (s.score_source === 'ai' ? ' AI' : ''), 8) + pad(s.tier, 3) + (s.excluded_reason || s.route));\nreturn [{ json: {\n  posts_scanned: all,\n  buying_signals: signals,\n  skipped_known_accounts: dupes.map(d => d.company + ': ' + d.duplicate_reason),\n  emails_rejected_before_crm: bounced.map(b => b.verification_log.filter(l => /invalid/.test(l)).join(', ')),\n  tier_a: scored.filter(s => s.tier === 'A').length,\n  tier_b: scored.filter(s => s.tier === 'B').length,\n  not_routed: scored.filter(s => s.tier === 'C').length,\n  table: rows\n} }];\n"
+      },
+      "id": "3b82ef50-da53-4b81-9f55-65a2480237b0",
+      "name": "Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        736
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "content": "## Demo: hiring signal → scored → CRM → first line\nSample data only (fictional companies on .example domains). Click **Execute workflow**.\n\n1. **Detect**: job posts are classified; only sales-capacity hires (first SDR, SDR/BDR, RevOps, sales leader) count as buying signals.\n2. **Enrich**: firmographics by domain (Apollo in a client build).\n3. **Score**: 50 pts ICP fit + 50 pts intent, every point explained.\n4. **Route**: Tier A/B upserted into Twenty with a signal note; Tier A also gets an opportunity + Telegram alert. Excluded regions never reach the CRM.\n5. **First line**: drafted from the signal facts, for human review. Nothing is sent.\n\n**Setup:** replace `https://your-twenty-instance.com` in the Twenty nodes with your Twenty CRM URL, add a Header Auth credential (`Authorization: Bearer <Twenty API key>`), and optionally Anthropic, Telegram and Slack credentials. AI, Slack and Telegram steps are optional.\n\nBuilt by [Northbound Flows](https://northboundflows.com), signal-based outbound and GTM automation.",
+        "height": 480,
+        "width": 520,
+        "color": 4
+      },
+      "id": "f294964e-4c7c-426f-a2e3-f94818ccd9cd",
+      "name": "Sticky Note 17ce0d3d",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -64,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a sales development analyst at an outbound and RevOps agency. Score this account from 0 to 100 for how likely it is to buy a signal-based outbound or RevOps build in the next 90 days, and brief the sales rep.\n\nICP: B2B SaaS with 10-100 employees, or marketing / lead-gen agencies with 5-50 people, in the EU or North America. Never sell to companies in the UAE: score them 0.\nStrong buying signals: a first SDR hire, a RevOps hire, a new sales leader, funding in the last 6 months, a job post under 14 days old. Several signals at once (stacked) are much stronger than one. A company with no CRM yet or a small sales team is a better fit, not a worse one.\n\nAccount data (JSON):\n{{ JSON.stringify({ company: $json.company, industry: $json.industry, product: $json.product, employees: $json.employees, city: $json.city, country: $json.country, funding: $json.funding, funding_months_ago: $json.funding_months_ago, crm: $json.crm, sdr_team_size: $json.sdr_team, job_title: $json.job_title, job_snippet: $json.snippet, posted_days_ago: $json.age_days, all_signals: $json.signals_all, stacked_signal_count: $json.stack_count, contact: $json.contact_first + ' ' + $json.contact_last + ', ' + $json.contact_title, email_status: $json.email_status }) }}\n\nRules-based score for reference: {{ $json.score }}/100.\n\nReturn:\n- ai_score: integer 0-100\n- reasoning: one sentence on why, naming the deciding facts\n- rep_summary: 2-3 short sentences for the rep: who they are, why now, and the angle to open with. Use only facts from the data. Plain words, no hype.",
+        "hasOutputParser": true,
+        "batching": {
+          "batchSize": 5
+        }
+      },
+      "id": "b9a2ada8-3b91-43fe-93e8-2c5f9a0a75cc",
+      "name": "AI Lead Score + Rep Summary",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1184,
+        1248
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-haiku-5-5"
+        },
+        "options": {
+          "maxTokensToSample": 600
+        }
+      },
+      "id": "9d8fef03-e88d-4a3b-8953-542c342ae798",
+      "name": "Claude (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        1120,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\": \"object\", \"properties\": {\"ai_score\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 100}, \"reasoning\": {\"type\": \"string\"}, \"rep_summary\": {\"type\": \"string\"}}, \"required\": [\"ai_score\", \"reasoning\", \"rep_summary\"]}"
+      },
+      "id": "5b784606-6a6b-4e8a-a74a-3fb8903ea3ef",
+      "name": "Score JSON",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1312,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Combine the AI score with the rules. Hard rules (excluded regions) always win.\n// If the AI step fails or has no API key yet, the rules score is used, so the demo never breaks.\nconst base = $('Score Fit + Intent').item.json;\nconst ai = ($json && $json.output) ? $json.output : null;\nlet score = base.score, source = 'rules';\nif (ai && Number.isFinite(Number(ai.ai_score))) { score = Math.max(0, Math.min(100, Math.round(Number(ai.ai_score)))); source = 'ai'; }\nif (base.excluded_reason) score = 0;\nconst tier = base.excluded_reason ? 'C' : score >= 75 ? 'A' : score >= 55 ? 'B' : 'C';\nconst route = tier === 'A' ? 'CRM + opportunity + alerts' : tier === 'B' ? 'CRM, nurture' : 'Not routed';\nconst fallback = base.company + ' (' + base.industry + ', ' + base.employees + ' people, ' + base.city + '). Signals: ' + base.signals_all.join(' + ') + '. CRM today: ' + base.crm + '. Contact: ' + base.contact_first + ' ' + base.contact_last + ', ' + base.contact_title + '.';\nreturn { json: { ...base,\n  rules_score: base.score, score, tier, route, score_source: source,\n  ai_reasoning: ai && ai.reasoning ? String(ai.reasoning) : '',\n  rep_summary: ai && ai.rep_summary ? String(ai.rep_summary) : fallback } };\n"
+      },
+      "id": "bca00a95-0bad-4ada-8c86-068d433cbf76",
+      "name": "Apply AI Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#sales-signals"
+        },
+        "text": "={{ '🔥 *Hot account: ' + $('Write First Line').item.json.company + '* (demo)\\n' + $('Write First Line').item.json.signal_label + ' · score ' + $('Write First Line').item.json.score + '/100 (' + ($('Write First Line').item.json.score_source === 'ai' ? 'AI' : 'rules') + ')\\n\\n*For the rep:* ' + $('Write First Line').item.json.rep_summary + '\\n\\n*Draft first line:* _' + $('Write First Line').item.json.first_line + '_\\n\\n<https://your-twenty-instance.com/object/company/' + $('Twenty: Upsert Company').item.json.data.createCompanies[0].id + '|Open in CRM>' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false
+        }
+      },
+      "id": "1d5ddd01-5d20-4025-8ebe-4d4ff166036e",
+      "name": "Slack: Notify Sales Team",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        3904,
+        336
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://your-twenty-instance.com/rest/companies",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filter",
+              "value": "={{ 'or(domainName.primaryLinkUrl[like]:\"%' + $json.domain + '%\",name[like]:\"' + $json.company.replace(/\"/g, '') + '%\")' }}"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6cd79046-8828-4c12-96d1-ba18d623413d",
+      "name": "Twenty: Check Existing Account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        336,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Skip accounts we already own or are already contacting, BEFORE spending enrichment credits.\n// \"In CRM\" comes from the Twenty lookup above. The active-sequence list is SAMPLE data;\n// in a client build it is a lookup in the sequencer (Instantly, Smartlead, HubSpot sequences...).\nconst ACTIVE_SEQUENCES = { 'fernhill.example': 'In an active outreach sequence (step 2 of 3, started 6 days ago)' };\nconst base = $('Keep Buying Signals').item.json;\nconst found = ($json.data && $json.data.companies) ? $json.data.companies : [];\nconst reason = found.length ? 'Already in CRM as \"' + found[0].name + '\"' : (ACTIVE_SEQUENCES[base.domain] || '');\nreturn { json: { ...base, duplicate_reason: reason, is_new: !reason } };\n"
+      },
+      "id": "1e595742-8f7e-40bd-a8b6-b1eb27d0cc6e",
+      "name": "Skip Known Accounts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        544,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_new }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "1b4bf817-7bc6-4915-bccc-dfcd55480426",
+      "name": "Keep New Accounts",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        736,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Pick the decision-maker for this signal, then verify the email before anything reaches the CRM.\n// SAMPLE verifier: in a client build this is a NeverBounce / ZeroBounce / MillionVerifier API call.\nconst VERIFY = { 'marc@parcelwise.example': 'invalid', 'tom@brightpath-growth.example': 'catch_all' }; // default: valid\nconst PRIORITY = {\n  first_sdr:    ['founder', 'sales_leader', 'exec'],   // first sales hire: the founder is the buyer\n  sdr:          ['sales_leader', 'founder', 'exec'],\n  revops:       ['sales_leader', 'founder', 'exec'],   // RevOps hire reports into sales\n  sales_leader: ['sales_leader', 'exec', 'founder']    // hiring a sales leader: current leader or COO\n};\nconst order = PRIORITY[$json.signal_type] || ['founder', 'sales_leader', 'exec'];\nconst ranked = [...($json.people || [])].sort((a, b) => {\n  const ia = order.indexOf(a.role), ib = order.indexOf(b.role);\n  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);\n});\nconst log = [];\nlet chosen = null, status = 'none';\nfor (const p of ranked) {\n  const email = p.first.toLowerCase() + '@' + $json.domain;\n  const s = VERIFY[email] || 'valid';\n  log.push(email + ': ' + s);\n  if (s === 'valid' || s === 'catch_all') { chosen = { ...p, email }; status = s; break; }\n}\nreturn { json: { ...$json,\n  contact_found: !!chosen,\n  contact_first: chosen ? chosen.first : '', contact_last: chosen ? chosen.last : '', contact_title: chosen ? chosen.title : '',\n  contact_email: chosen ? chosen.email : '', contact_joined_days: chosen && chosen.joined_days ? chosen.joined_days : null, email_status: status, verification_log: log } };\n"
+      },
+      "id": "d5ea06aa-f7cc-442a-a454-705fb88a102a",
+      "name": "Find + Verify Decision-Maker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        384
+      ]
+    }
+  ],
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Sample Signal Feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Signal Feed": {
+      "main": [
+        [
+          {
+            "node": "Detect Buying Signal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Buying Signal": {
+      "main": [
+        [
+          {
+            "node": "Keep Buying Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route to CRM? (Tier A/B)": {
+      "main": [
+        [
+          {
+            "node": "Write First Line",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Routed (Tier C / excluded)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write First Line": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Upsert Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Upsert Company": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Upsert Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Upsert Contact": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Add Signal Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Add Signal Note": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Link Note to Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Link Note to Company": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Link Note to Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Link Note to Contact": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Find Open Opportunity",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Find Open Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Tier A and no open deal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier A and no open deal?": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Create Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Create Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Hot Account Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack: Notify Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Fit + Intent": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Score + Rep Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Lead Score + Rep Summary",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score JSON": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Lead Score + Rep Summary",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Score + Rep Summary": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Score": {
+      "main": [
+        [
+          {
+            "node": "Route to CRM? (Tier A/B)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Buying Signals": {
+      "main": [
+        [
+          {
+            "node": "Twenty: Check Existing Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twenty: Check Existing Account": {
+      "main": [
+        [
+          {
+            "node": "Skip Known Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Known Accounts": {
+      "main": [
+        [
+          {
+            "node": "Keep New Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep New Accounts": {
+      "main": [
+        [
+          {
+            "node": "Enrich Company (sample data)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Company (sample data)": {
+      "main": [
+        [
+          {
+            "node": "Find + Verify Decision-Maker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find + Verify Decision-Maker": {
+      "main": [
+        [
+          {
+            "node": "Score Fit + Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
